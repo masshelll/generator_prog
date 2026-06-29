@@ -1,5 +1,8 @@
 package org.example;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -8,10 +11,12 @@ import java.util.Random;
 public class Generator {
     private final List<String> sourceWords;
     private final Random random;
+    private final List<MutationOption> allMutations;
 
     public Generator(List<String> sourceWords) {
         this.sourceWords = sourceWords;
         this.random = new Random();
+        this.allMutations = loadMutations("mutations.csv");
     }
 
     public void generate() {
@@ -24,30 +29,32 @@ public class Generator {
         int chosenLength = 0;
         List<String> filteredWords = new ArrayList<>();
 
-        int attempts = 0;
-        while (attempts < 1000) {
-            String op = operators[random.nextInt(operators.length)];
-            int len = minLen + random.nextInt(maxLen - minLen + 1);
-            List<String> tempFiltered = new ArrayList<>();
-            for (String w : sourceWords) {
-                if (compare(w.length(), op, len)) {
-                    tempFiltered.add(w);
+        List<Filter> validOptions = new ArrayList<>();
+
+        for (String op : operators) {
+            for (int len = minLen; len <= maxLen; len++) {
+                List<String> tempFiltered = new ArrayList<>();
+                for (String w : sourceWords) {
+                    if (compare(w.length(), op, len)) {
+                        tempFiltered.add(w);
+                    }
+                }
+                if (tempFiltered.size() == 3 || tempFiltered.size() == 4) {
+                    validOptions.add(new Filter(op, len, tempFiltered));
                 }
             }
-
-            if (tempFiltered.size() == 3 || tempFiltered.size() == 4) {
-                chosenOperator = op;
-                chosenLength = len;
-                filteredWords = tempFiltered;
-                break;
-            }
-            attempts++;
         }
 
-        if (filteredWords.isEmpty()) {
+        if (validOptions.isEmpty()) {
             System.out.println("Не удалось подобрать фильтр.");
             return;
         }
+
+        Filter chosenOption = validOptions.get(random.nextInt(validOptions.size()));
+
+        chosenOperator = chosenOption.operator();
+        chosenLength = chosenOption.length();
+        filteredWords = chosenOption.filteredWords();
 
         String limitOrSkip = random.nextBoolean() ? "limit" : "skip";
         int limitOrSkipValue = 0;
@@ -70,9 +77,31 @@ public class Generator {
 
         int sumLength = finalWords.get(0).length() + finalWords.get(1).length();
 
-        String mutated1 = applyMutation(finalWords.get(0), sumLength);
-        String mutated2 = applyMutation(finalWords.get(1), sumLength);
+        String requiredCategory;
+        if (sumLength == 9) {
+            requiredCategory = "SWAP";
+        } else if (sumLength < 9) {
+            requiredCategory = "DOUBLE";
+        } else {
+            requiredCategory = "DELETE";
+        }
 
+        List<MutationOption> candidates = new ArrayList<>();
+        for (MutationOption opt : allMutations) {
+            if (opt.name().equalsIgnoreCase(requiredCategory)) {
+                candidates.add(opt);
+            }
+        }
+
+        if (candidates.isEmpty()) {
+            System.out.println("Ошибка");
+            return;
+        }
+
+        MutationOption chosenMutation = candidates.get(random.nextInt(candidates.size()));
+
+        String mutated1 = chosenMutation.apply(finalWords.get(0));
+        String mutated2 = chosenMutation.apply(finalWords.get(1));
         List<String> resultList = new ArrayList<>(List.of(mutated1, mutated2));
         Collections.sort(resultList);
 
@@ -90,30 +119,10 @@ public class Generator {
         System.out.println("  .sorted()");
         System.out.println("  .forEachOrdered(System.out::print);");
         System.out.println();
-        System.out.println("function() — " + getFunctionDescription(sumLength) + ".");
+        System.out.println("function() — " + chosenMutation.description() + ".");
         System.out.println();
         System.out.println("ПРАВИЛЬНЫЙ ОТВЕТ");
         System.out.println(correctAnswer);
-    }
-
-    private String applyMutation(String word, int sumLength) {
-        if (sumLength == 9) {
-            return word.replaceAll("(.)(.)$", "$2$1");
-        } else if (sumLength < 9) {
-            return word.replaceAll("(.)(.)$", "$1$1$2");
-        } else {
-            return word.replaceAll("^(.)(.)(.)", "$1$2");
-        }
-    }
-
-    private String getFunctionDescription(int sumLength) {
-        if (sumLength == 9) {
-            return "меняет местами два последних символа";
-        } else if (sumLength < 9) {
-            return "удваивает предпоследний символ";
-        } else {
-            return "удаляет третий символ строки";
-        }
     }
 
     private boolean compare(int length, String operator, int value) {
@@ -126,5 +135,30 @@ public class Generator {
             case "!=" -> length != value;
             default -> false;
         };
+    }
+
+    private List<MutationOption> loadMutations(String filePath) {
+        List<MutationOption> list = new ArrayList<>();
+        try {
+            List<String> lines = Files.readAllLines(Paths.get(filePath));
+            for (String line : lines) {
+                if (line.trim().isEmpty()) {
+                    continue;
+                }
+
+                String[] parts = line.split(";");
+                if (parts.length == 4) {
+                    list.add(new MutationOption(
+                            parts[0].trim(),
+                            parts[1].trim(),
+                            parts[2].trim(),
+                            parts[3].trim()
+                    ));
+                }
+            }
+        } catch (IOException e) {
+            System.out.println("Файл mutations.csv не найден.");
+        }
+        return list;
     }
 }
